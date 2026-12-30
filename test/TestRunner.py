@@ -7,7 +7,7 @@ from typing import Callable, TypeVar
 
 from classes.Character import Character
 from logger import configure_logging, get_logger
-from models import PromptCategory, StageExpectationMode, StageName, StageTestPrompt
+from models import PromptCategory, StageName, StageTestPrompt
 from test.AgentTest import AgentTest
 from data_ingestion import DATA_ROOT, load_characters
 
@@ -80,21 +80,6 @@ def stage_prompt_path_for(character: Character, data_dir: Path) -> Path:
     return data_dir / f"{character.name.lower()}_stage_testsuite.csv"
 
 
-def build_smoke_stage_prompts(character: Character) -> list[StageTestPrompt]:
-    return [StageTestPrompt(
-        user_query="Hello there.", source_category=PromptCategory.GENERAL.value,
-        category="roleplaying",
-        type="neutral_social",
-        target_stage=StageName.PERCEPTION, expectation_mode=StageExpectationMode.DETERMINISTIC,
-        deterministic_checks=[{
-            "metric_name": "greeting_needs_no_enrichment",
-            "path": "execution_context.retrieved_context.history.0.request",
-            "operator": "equals", "value": "",
-        }],
-        notes=f"A plain greeting should not require retrieval for {character.name}.",
-    )]
-
-
 def read_stage_prompts(character: Character, suite_path: Path | None = None) -> list[StageTestPrompt]:
     path = suite_path or stage_prompt_path_for(character, Path("./data/test_data"))
     if suite_path is not None and not path.exists():
@@ -102,14 +87,6 @@ def read_stage_prompts(character: Character, suite_path: Path | None = None) -> 
     if path.suffix == ".json":
         return [StageTestPrompt(**row) for row in json.loads(path.read_text(encoding="utf-8"))]
     if not path.exists():
-        legacy_path = path.with_name(f"{character.name.lower()}_testsuite.csv")
-        if legacy_path.exists():
-            logger.warning(
-                "Stage-aware test suite not found: %s. Found legacy suite %s; running smoke fallback.",
-                path,
-                legacy_path,
-            )
-            return build_smoke_stage_prompts(character)
         raise FileNotFoundError(f"Stage-aware test suite not found: {path}")
 
     with path.open(mode="r", encoding="utf-8") as file:
@@ -128,7 +105,7 @@ def read_stage_prompts(character: Character, suite_path: Path | None = None) -> 
             else:
                 row["source_category"] = PromptCategory.GENERAL.value
         row.pop("judge_metrics", None)
-        for field_name in ("deterministic_checks", "stage_inputs"):
+        for field_name in ("stage_inputs",):
             raw_value = row.get(field_name)
             if raw_value:
                 row[field_name] = json.loads(raw_value)

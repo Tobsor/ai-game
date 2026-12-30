@@ -125,23 +125,11 @@ class AgentJudgeResult(BaseModel):
     args_pass: float
 
 
-class StageExpectationMode(str, Enum):
-    DETERMINISTIC = "deterministic"
-    JUDGE = "judge"
-
-
 class StageName(str, Enum):
     PERCEPTION = "PerceptionStage"
     APPRAISAL = "AppraisalStage"
     STRATEGY = "StrategyStage"
     RESPONSE = "ResponseStage"
-
-
-class StageDeterministicCheck(BaseModel):
-    metric_name: str
-    path: str
-    operator: str = "equals"
-    value: Any = None
 
 
 class StageJudgeMetric(BaseModel):
@@ -155,8 +143,6 @@ class StageTestPrompt(BaseModel):
     type: str = ""
     source_category: str = ""
     target_stage: StageName
-    expectation_mode: StageExpectationMode
-    deterministic_checks: list[StageDeterministicCheck] = Field(default_factory=list)
     judge_metrics: list[StageJudgeMetric] = Field(default_factory=list)
     stage_inputs: dict[str, Any] = Field(default_factory=dict)
     notes: str = ""
@@ -173,15 +159,11 @@ class StageEvaluationResult(BaseModel):
     user_query: str
     category: str = ""
     type: str = ""
-    source_category: str = ""
     target_stage: StageName
-    expectation_mode: StageExpectationMode
     metric_name: str
     passed: bool
     score: float
     explanation: str
-    expected_value: Any = None
-    actual_value: Any = None
     stage_output: str
     notes: str = ""
     input_context: str = ""

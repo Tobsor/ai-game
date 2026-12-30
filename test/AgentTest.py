@@ -18,10 +18,7 @@ from ai import (
 from classes.Character import Character
 from logger import configure_logging, get_logger
 from models import (
-    PromptCategory,
-    StageDeterministicCheck,
     StageEvaluationResult,
-    StageExpectationMode,
     StageJudgeMetric,
     StageJudgeMetricResult,
     StageName,
@@ -154,7 +151,9 @@ class AgentTest:
         for candidate in target_paths:
             try:
                 with open(candidate, "w", newline="", encoding="utf-8") as file_handle:
-                    writer = csv.DictWriter(file_handle, fieldnames=columns, delimiter=";")
+                    writer = csv.DictWriter(
+                        file_handle, fieldnames=columns, delimiter=";", extrasaction="ignore",
+                    )
                     writer.writeheader()
                     writer.writerows(rows)
                 if candidate != path:
@@ -204,34 +203,22 @@ class AgentTest:
                 "user_query": prompt.user_query,
                 "category": prompt.category,
                 "type": prompt.type,
-                "source_category": prompt.source_category,
                 "target_stage": prompt.target_stage.value,
-                "expectation_mode": prompt.expectation_mode.value,
                 "stage_inputs": self.serialize_value(prompt.stage_inputs),
                 "notes": prompt.notes,
                 "stage_output": stage_output_json,
                 "execution_context": self.serialize_value(execution_context),
             })
 
-            if prompt.expectation_mode == StageExpectationMode.DETERMINISTIC:
-                all_results.extend(
-                    self.evaluate_deterministic_checks(
-                        prompt=prompt,
-                        stage_output=stage_output,
-                        execution_context=execution_context,
-                        stage_output_json=stage_output_json,
-                    )
+            all_results.extend(
+                self.evaluate_judge_metrics(
+                    character=character,
+                    prompt=prompt,
+                    stage_output=stage_output,
+                    execution_context=execution_context,
+                    stage_output_json=stage_output_json,
                 )
-            else:
-                all_results.extend(
-                    self.evaluate_judge_metrics(
-                        character=character,
-                        prompt=prompt,
-                        stage_output=stage_output,
-                        execution_context=execution_context,
-                        stage_output_json=stage_output_json,
-                    )
-                )
+            )
 
             logger.info("Evaluated stage prompt %s / %s", index + 1, len(prompts))
 
@@ -239,15 +226,25 @@ class AgentTest:
             "user_query",
             "category",
             "type",
-            "source_category",
             "target_stage",
-            "expectation_mode",
             "stage_inputs",
             "notes",
             "stage_output",
             "execution_context",
         ]
-        result_columns = list(StageEvaluationResult.model_fields.keys())
+        result_columns = [
+            "user_query",
+            "category",
+            "type",
+            "target_stage",
+            "metric_name",
+            "passed",
+            "score",
+            "explanation",
+            "stage_output",
+            "notes",
+            "input_context",
+        ]
         if any(prompt.target_stage == StageName.APPRAISAL for prompt in prompts):
             prompt_columns.extend(TRACE_COLUMNS)
             result_columns.extend(TRACE_COLUMNS)
@@ -566,45 +563,6 @@ class AgentTest:
         repo_root = Path(script_dir).parent
         return repo_root / raw_path
 
-    def evaluate_deterministic_checks(
-        self,
-        prompt: StageTestPrompt,
-        stage_output: Any,
-        execution_context: dict[str, Any],
-        stage_output_json: str,
-    ) -> list[StageEvaluationResult]:
-        results: list[StageEvaluationResult] = []
-        actual_payload = self.to_plain_data(stage_output)
-        combined_payload = {
-            "stage_output": actual_payload,
-            "execution_context": execution_context,
-        }
-
-        for check in prompt.deterministic_checks:
-            actual_value = self.lookup_path(combined_payload, check.path)
-            passed = self.apply_operator(actual_value, check.operator, check.value)
-            results.append(
-                StageEvaluationResult(
-                    user_query=prompt.user_query,
-                    category=prompt.category,
-                    type=prompt.type,
-                    source_category=prompt.source_category,
-                    target_stage=prompt.target_stage,
-                    expectation_mode=prompt.expectation_mode,
-                    metric_name=check.metric_name,
-                    passed=passed,
-                    score=1.0 if passed else 0.0,
-                    explanation=self.build_deterministic_explanation(check, actual_value, check.value, passed),
-                    expected_value=check.value,
-                    actual_value=self.serialize_scalar(actual_value),
-                    stage_output=stage_output_json,
-                    notes=prompt.notes,
-                    input_context=self.serialize_value(execution_context),
-                )
-            )
-
-        return results
-
     def evaluate_judge_metrics(
         self,
         character: Character,
@@ -624,15 +582,11 @@ class AgentTest:
                     user_query=prompt.user_query,
                     category=prompt.category,
                     type=prompt.type,
-                    source_category=prompt.source_category,
                     target_stage=prompt.target_stage,
-                    expectation_mode=prompt.expectation_mode,
                     metric_name="judge_metrics_missing",
                     passed=False,
                     score=0.0,
                     explanation="No judge metrics are defined for this stage in AgentTest.py.",
-                    expected_value=None,
-                    actual_value=None,
                     stage_output=stage_output_json,
                     notes=prompt.notes,
                     input_context=self.serialize_value(execution_context),
@@ -652,15 +606,11 @@ class AgentTest:
                 user_query=prompt.user_query,
                 category=prompt.category,
                 type=prompt.type,
-                source_category=prompt.source_category,
                 target_stage=prompt.target_stage,
-                expectation_mode=prompt.expectation_mode,
                 metric_name=result.metric_name,
                 passed=result.passed,
                 score=float(result.score),
                 explanation=result.explanation,
-                expected_value="judge_rubric",
-                actual_value=result.score,
                 stage_output=stage_output_json,
                 notes=prompt.notes,
                 input_context=(self.serialize_value(execution_context) if prompt.target_stage in {StageName.APPRAISAL, StageName.RESPONSE}
@@ -839,41 +789,6 @@ class AgentTest:
 
         results_by_name = {result.metric_name: result for result in parsed_results}
         return [results_by_name[metric.metric_name] for metric in metrics_to_score]
-
-    def apply_operator(self, actual_value: Any, operator: str, expected_value: Any) -> bool:
-        if operator == "equals":
-            return actual_value == expected_value
-        if operator == "contains":
-            if isinstance(actual_value, str):
-                return str(expected_value) in actual_value
-            if isinstance(actual_value, list):
-                return expected_value in actual_value
-            return False
-        raise ValueError(f"Unsupported operator '{operator}'. Supported operators are: equals, contains.")
-
-    def build_deterministic_explanation(
-        self,
-        check: StageDeterministicCheck,
-        actual_value: Any,
-        expected_value: Any,
-        passed: bool,
-    ) -> str:
-        state = "passed" if passed else "failed"
-        return (
-            f"Deterministic check {state}: path '{check.path}' with operator '{check.operator}' "
-            f"expected {self.serialize_scalar(expected_value)} and got {self.serialize_scalar(actual_value)}."
-        )
-
-    def lookup_path(self, payload: Any, path: str) -> Any:
-        current = payload
-        for segment in path.split("."):
-            if isinstance(current, dict):
-                current = current.get(segment)
-            elif isinstance(current, list) and segment.isdigit() and int(segment) < len(current):
-                current = current[int(segment)]
-            else:
-                return None
-        return current
 
     def to_plain_data(self, value: Any) -> Any:
         if hasattr(value, "model_dump"):

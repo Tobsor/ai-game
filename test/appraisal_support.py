@@ -9,7 +9,7 @@ from dataclasses import asdict, fields, is_dataclass
 from pathlib import Path
 from typing import get_type_hints
 
-from models import StageExpectationMode, StageJudgeMetricResult
+from models import StageJudgeMetricResult
 from workflow.models import InitialContext, RetrievedContext
 from workflow.perception_contract import validate_perception
 
@@ -69,8 +69,6 @@ def construct_fixture(cls, payload, label):
 
 
 def resolve_appraisal_inputs(prompt):
-    if prompt.expectation_mode != StageExpectationMode.JUDGE or prompt.deterministic_checks:
-        raise AppraisalFixtureError("Appraisal tests require judge mode without deterministic checks.")
     inputs = prompt.stage_inputs
     for name in ("scenario_id", "perception_payload", "retrieved_context_payload"):
         if name not in inputs or inputs[name] is None:
@@ -221,8 +219,7 @@ def evaluate_appraisal_case(runner, character, prompt):
         "user_query": prompt.user_query,
         "category": prompt.category,
         "type": prompt.type,
-        "source_category": prompt.source_category,
-        "target_stage": prompt.target_stage.value, "expectation_mode": prompt.expectation_mode.value,
+        "target_stage": prompt.target_stage.value,
         "stage_inputs": runner.serialize_value(prompt.stage_inputs), "notes": prompt.notes,
         "stage_output": runner.serialize_value(output),
         "execution_context": runner.serialize_value(context), **trace,
@@ -232,8 +229,8 @@ def evaluate_appraisal_case(runner, character, prompt):
     else:
         exported = [{
             key: record[key] for key in (
-                "user_query", "category", "type", "source_category",
-                "target_stage", "expectation_mode", "notes", "stage_output",
+                "user_query", "category", "type",
+                "target_stage", "notes", "stage_output",
             )
         } | {
             "metric_name": "", "score": None, "passed": None,
