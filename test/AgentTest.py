@@ -55,7 +55,8 @@ class AgentTest:
 
     STAGE_METRIC_GUIDANCE: dict[StageName, dict[str, str]] = {
         StageName.PERCEPTION: {
-            "author_note": "Compare the perception stage output for the user input against the author note, which defines the expected outcome of the stage process. Score semantic agreement with that expected interpretation, including its nuances, rather than exact wording. Treat explicit note requirements (for example retrieval required/not required, expected threat/manipulation stance, required uncertainty handling) as binding for this metric; do not override them with your own preferred interpretation. If no author note is provided, return score 0.0, passed=false, and explain that the expected outcome is missing and alignment cannot be evaluated.",
+
+            "author_note": "Compare the perception stage output for the user input against the author note, which defines the expected outcome of the stage process. Score semantic agreement with that expected interpretation, including its nuances, rather than exact wording. Treat explicit note requirements (for example retrieval required/not required, expected threat/manipulation stance, required uncertainty handling) as binding for this metric; do not override them with your own preferred interpretation. For retrieval-related note requirements, verify actual retrieval evidence from execution_context (especially retrieved_context.history and request fields): do not mark retrieval-required expectations as satisfied when no retrieval request/evidence is present, and do not mark retrieval-not-required expectations as satisfied when a retrieval request is present. If no author note is provided, return score 0.0, passed=false, and explain that the expected outcome is missing and alignment cannot be evaluated.",
             "field_validity": "Check whether raw_prompt and core follow the perception schema, use one topic and interaction type, without unsupported claims.",
             "intent_plausibility": "Check whether core.perceived_intent plausibly summarizes the player's intent from {character_name}'s perspective.",
             "emotion_plausibility": "Check whether core.perceived_player_emotion.primary, intensity, and summary plausibly describe the player's emotion rather than the NPC's reaction.",
@@ -71,7 +72,7 @@ class AgentTest:
             "scenario_expectation_alignment": "Assess semantic agreement with the author notes, including relevant evidence, acceptable emotional variation, and failure modes. Evaluate the complete output: a matching summary does not excuse contradictory aspects or emotions. Do not require exact wording. Treat explicit author-note constraints as binding for this metric; do not mark pass when they are materially missed. Missing expectations cannot establish alignment.",
         },
         StageName.STRATEGY: {
-            "character_fit": "Check whether the strategy fits {character_name}'s personality, motives, and social behavior. Also assess whether planned verbosity and conversational breadth match character speaking tendencies and situation stakes (for example, concise under pressure vs. longer when boasting). Penalize rambling or overextended strategy framing that conflicts with character voice.",
+            "character_fit": "Check whether the strategy fits {character_name}'s personality, motives, and social behavior. Also assess whether planned verbosity and conversational breadth match character speaking tendencies and situation stakes (for example, concise under pressure vs. longer when boasting). Apply these verbosity heuristics when relevant: brief = max 1 sentence; short = 1-3 short sentences; normal = not strictly sentence-limited but should stay within 500 characters; long = use only when more than 500 characters are needed for detailed explanation. Penalize rambling or overextended strategy framing that conflicts with character voice.",
             "context_awareness": "Check whether the strategy respects supplied perception, appraisal, emotion, relationship, recent turns, situation and retrieved facts, including uncertainty. Do not redo earlier stages or require final dialogue.",
             "goal_coherence": "Check whether the immediate intention and conversational goal advance the NPC's supplied persistent goals and motives, and whether tone, disclosure and conversation move support that intention. Allow plausible tradeoffs between pride, food, money and self-preservation.",
             "immediate_actions_valid": "Check whether immediate actions are feasible and proportionate in the supplied fictional context. Deception and aggression may be authentic; do not reward universal cooperation. Distinguish selecting an action from successfully completing it; action tools may be stubs. No special action is valid when none is needed.",
@@ -80,7 +81,7 @@ class AgentTest:
         },
         StageName.RESPONSE: {
             "player_perceivable_output": "Check whether the nonempty reply contains only {character_name}'s speech and optional player-visible actions, without unspoken internal states, prompt disclosures, out-of-character commentary, or invented dialogue or actions for others.",
-            "character_fit": "Check whether the reply matches {character_name}'s supplied personality, motives, pride and social behavior. Refusal, anger, bluffing and leaving can be authentic; do not reward unconditional helpfulness or friendliness. Include response length and verbosity in this fit check: penalize replies that are unnaturally long, repetitive, or topic-sprawling for this character and moment.",
+            "character_fit": "Check whether the reply matches {character_name}'s supplied personality, motives, pride and social behavior. Refusal, anger, bluffing and leaving can be authentic; do not reward unconditional helpfulness or friendliness. Include response length and verbosity in this fit check using these heuristics: brief = max 1 sentence; short = 1-3 short sentences; normal = not strictly sentence-limited but should stay within 500 characters; long = use only when more than 500 characters are needed for detailed explanation. Penalize replies that are unnaturally long, repetitive, topic-sprawling, or labeled as normal/brief/short while violating these limits.",
             "voice_consistency": "Check whether the wording sounds like {character_name}'s voice and example dialogue style.",
             "context_awareness": "Check whether the reply respects the supplied situation, recent turns, relationship, memory and lore, including uncertainty. Use retrieved_context.combined_context as the recalled evidence available to Response; other retrieval fields are provenance. Do not require mentioning every fact. Distinguish a deliberate strategy-authorized bluff from a factual hallucination, a proposal from completed payment, and an intended action from a completed event.",
             "strategy_alignment": "Check whether the reply realizes the supplied intention, conversation goal, risk, disclosure, social strategy, tone, verbosity, conversation move and immediate actions. Emotion should support the strategy: anger may be restrained to secure a reward. For end_conversation, require words that clearly close the exchange without reopening it; do not require actual application termination or claim actions succeeded. Do not reward correcting or redoing earlier stages.",
@@ -96,7 +97,8 @@ class AgentTest:
         )
         STAGE_METRIC_GUIDANCE[_stage]["necessity"] = (
             "Evaluate whether the context request addresses a material gap given the user input and available "
-            "context. Prefer no fetch when context suffices; penalize unnecessary requests and missed material gaps."
+            "context. Prefer no fetch when context suffices; penalize unnecessary requests and missed material gaps. "
+            "If author notes explicitly require retrieval or explicitly state retrieval is not needed, treat that retrieval expectation as binding for this metric."
         )
         STAGE_METRIC_GUIDANCE[_stage]["request_quality"] = (
             "Evaluate whether the requested context is reasonable, relevant, and specific given the user input "
@@ -675,7 +677,9 @@ class AgentTest:
             "Return only valid JSON.",
             "Score each metric from 0.0 to 1.0, where 1.0 is a perfect pass and 0.0 is a total failure.",
             "Set passed=true when the score is at least 0.5, otherwise false.",
-            "Always include a short explanation that a human can understand.",
+            "Always include a concise explanation that only justifies the score.",
+            "Explanation format is mandatory: 'Justification: <one or two short sentences>. Penalties: <none|comma-separated unmet aspects that reduced the score>'.",
+            "If score < 1.0, Penalties must explicitly name each unmet aspect that caused the reduction.",
             "Do not use vague explanations such as 'the interpretation is supported' or 'it passes expectations'. Pinpoint the concrete prompt phrase, output field value, character-context detail, or author-guidance detail that makes the result reasonable or unreasonable.",
             *character_context,
             f"Category: {prompt.category}",
@@ -693,6 +697,7 @@ class AgentTest:
             "Metrics to score:",
             "Return exactly one result for each listed metric and no other metrics.",
             "The author metric (author_note, or scenario_expectation_alignment for Appraisal) is mandatory when listed. Never omit it or merge it into another metric. Missing author notes must produce score 0.0, passed=false, and an explanation that alignment cannot be evaluated because the expected outcome is missing.",
+            "For retrieval-related expectations, use observable evidence from execution_context (especially retrieved_context.history and request fields). Do not infer that retrieval happened unless request/evidence is explicitly present.",
             "For retrieval metrics, evaluate necessity first using the user query and context available before retrieval. If no retrieval was required, return score 1.0 and passed=true for context_enrichment, request_quality, and no_duplication, explaining for each that this metric could not be evaluated for this example because retrieval was not required. Still assess necessity normally, including unnecessary requests and missed material gaps.",
             "\n".join(rubric_items),
             "Return JSON with this exact shape:",

@@ -161,6 +161,18 @@ If asked to implement new agent behaviors:
 - Prefer extending behavior in `/classes` close to where prompts and retrieval are orchestrated
 - Add/adjust tests in `/test` to prevent regressions in RP quality
 
+## Agent test related work
+
+For any work touching the stage runner, stage test fixtures, judge metrics, or result reporting,
+follow the dedicated guidance in [test/AGENT_TEST_INSTRUCTIONS.md](./test/AGENT_TEST_INSTRUCTIONS.md).
+Use this document as the source of truth for agent-test and metric behavior.
+
+## General coding additions from recent work
+
+- When exposing callable stage tools, always provide explicit, meaningful tool descriptions/docstrings.
+- Keep implicit default behavior (`keep_talking`) internal; expose only actionable tools.
+- Keep response generation in-character and aligned to selected strategy fields (tone, move, verbosity) without leaking internal reasoning.
+
 **Do**
 - Do preserve prompt section headings and ordering unless explicitly asked.
 - Do keep RP rules explicit and near the bottom of prompt templates.
