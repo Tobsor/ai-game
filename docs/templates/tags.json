@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "files": {
+    "category/subcategory/information.docx": {
+      "tags": [
+        "granularity:general",
+        "example-topic"
+      ]
+    }
+  }
+}

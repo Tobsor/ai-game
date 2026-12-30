@@ -151,7 +151,9 @@ class StageJudgeMetric(BaseModel):
 
 class StageTestPrompt(BaseModel):
     user_query: str
-    source_category: PromptCategory
+    category: str = ""
+    type: str = ""
+    source_category: str = ""
     target_stage: StageName
     expectation_mode: StageExpectationMode
     deterministic_checks: list[StageDeterministicCheck] = Field(default_factory=list)
@@ -169,7 +171,9 @@ class StageJudgeMetricResult(BaseModel):
 
 class StageEvaluationResult(BaseModel):
     user_query: str
-    source_category: PromptCategory
+    category: str = ""
+    type: str = ""
+    source_category: str = ""
     target_stage: StageName
     expectation_mode: StageExpectationMode
     metric_name: str

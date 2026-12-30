@@ -71,7 +71,7 @@ BUILT_IN_PROFILES: dict[str, AISettings] = {
         profile="hugging_face__remote",
         decision_llm=RoleProviderConfig(
             provider="huggingface",
-            model="Qwen/Qwen3-4B-Instruct-2507:nscale",
+            model="Qwen/Qwen3-Coder-30B-A3B-Instruct",
             chat_mode="chat_completion",
             hf_provider="hf-inference",
             api_key_env="HF_TOKEN",
@@ -79,14 +79,15 @@ BUILT_IN_PROFILES: dict[str, AISettings] = {
         ),
         response_llm=RoleProviderConfig(
             provider="huggingface",
-            model="Gryphe/MythoMax-L2-13b",
+            model="Qwen/Qwen3-Coder-30B-A3B-Instruct",
             chat_mode="chat_completion",
-            hf_provider="featherless-ai",
+            hf_provider="hf-inference",
             api_key_env="HF_TOKEN",
+            base_url="https://router.huggingface.co/v1"
         ),
         judge_llm=RoleProviderConfig(
             provider="huggingface",
-            model="Qwen/Qwen3-4B-Instruct-2507:nscale",
+            model="Qwen/Qwen3-Coder-30B-A3B-Instruct",
             chat_mode="chat_completion",
             hf_provider="hf-inference",
             api_key_env="HF_TOKEN",

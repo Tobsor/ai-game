@@ -21,6 +21,7 @@ the existing AI settings. `--data-root` selects an alternative source/output dir
 data/sources/
   characters/tom/
     entity.json
+    tags.json
     pl_list/personality.docx
     pl_list/conversational.docx
     ali_chat/examples.docx
@@ -32,6 +33,7 @@ data/sources/
     sentiment/initial-attitude.docx
   factions/raccoon/
     entity.json
+    tags.json
     lore/history.docx
   world/arim/
     entity.json
@@ -70,6 +72,51 @@ when you want distinct pieces. Renaming a file replaces its record identity. Mul
 per category are supported. Direct character fields are joined in source-path order;
 prefix filenames with numbers if order matters.
 
+## Custom tags
+
+Any folder under `data/sources` can contain a versioned `tags.json`. Each entry names a
+`.docx` file relative to the manifest's folder and supplies one ordered tag list:
+
+```json
+{
+  "version": 3,
+  "files": {
+    "knowledge/fishing/fishing-knowledge.docx": {
+      "tags": [
+        "granularity:domain-specific",
+        "expertise"
+      ]
+    }
+  }
+}
+```
+
+Copy `docs/templates/tags.json` as a starting point. References are relative to the manifest,
+must identify an existing maintained `.docx`, and can be declared only once. Unknown manifest
+fields, unsupported versions, invalid paths, malformed tags, and duplicate instructions fail the
+import instead of silently producing incomplete metadata. A document does not require a tag entry.
+
+Tags are lowercase and may contain letters, numbers, `:`, `_`, and `-`.
+
+Tags beginning with a controlled signal prefix are stable workflow dimensions and produce exact
+Chroma filter fields. Supported prefixes remain deliberately small:
+
+- granularity: `granularity:general`, `granularity:domain-specific`,
+  `granularity:character-specific`
+- epistemic basis: `epistemic:fact`, `epistemic:belief`, `epistemic:rumour`
+- visibility: `visibility:public`, `visibility:private`, `visibility:secret`
+- exact subject: `subject:person:bjoern`, `subject:faction:raccoon`, `subject:location:rack`
+
+Unprefixed tags are semantic concepts such as `fishing`, `rack`, `robbery`, or `mentorship`.
+They improve vector direction but do not receive Boolean metadata fields and should not be relied
+upon as hard filters. Unknown prefixes are rejected so a misspelled filter cannot silently become
+a semantic tag.
+
+Do not add ownership or `scope` tags: ownership already comes from `entity_id`, `name`, and
+`entity_type`. Do not restate category, subcategory, faction, or the same concept under several
+aliases. Add only concepts materially represented by the complete file; do not encode transient
+conclusions as tags.
+
 Only `.docx` is supported. Body paragraphs and table rows stay in document order. Table cells
 are separated with tabs and paragraphs/rows with newlines. List text is preserved; automatic
 bullets/numbers and other visual formatting are not stored. Text boxes, images, embedded
@@ -83,11 +130,12 @@ Resolve revisions and move information into ordinary body text before importing.
 `data/character_data.csv` and `data/lore_data.csv` share this header:
 
 ```text
-record_id;entity_id;entity_type;name;faction;category;subcategory;value;source_path
+record_id;entity_id;entity_type;name;faction;category;subcategory;tags;value;source_path
 ```
 
 Files use UTF-8, semicolons, and CSV quoting for multiline text. Treat them as generated output;
-edits will be replaced. Older CSVs without `subcategory` remain readable and default to empty.
+edits will be replaced. Older CSVs without tags or `subcategory` remain readable. CSVs generated
+with the transitional split `filter_tags` and `semantic_tags` columns are also read and merged.
 Each unusable row produces a warning and is skipped; valid rows
 continue to CSV export and embedding. Only ownership information, known faction/category
 values, and nonempty information values are checked. Repeated entity/category entries
@@ -110,6 +158,13 @@ Category-only retrieval still returns all subcategories. To filter character rec
 `get_character_documents(MetadataCategory.GOAL, subcategory="short-term")` or pass the optional
 subcategory to `get_character_category_filter`. Shared lore can use the same `subcategory`
 key in Chroma filters. No cognitive stage automatically prioritizes a particular subcategory.
+
+Tags are serialized as one JSON list in the CSV, copied to every generated chunk, and included in
+the descriptive document prefix. Signal-prefixed tags are additionally projected to Boolean Chroma
+metadata by replacing separators with `_` and prefixing `filter_tag_`. For example,
+`visibility:secret` becomes `filter_tag_visibility_secret=true`, allowing an exact filter such as
+`{"filter_tag_visibility_secret": true}`. Unprefixed semantic tags remain in the readable `tags`
+list without Boolean copies. Filter tags that would project to the same field are rejected.
 
 Goals and sentiment in Word now become available to existing initial-context retrieval;
 the old importer omitted them. Different document boundaries can change retrieval rankings.
@@ -180,7 +235,7 @@ Tom wants to become the world's most famous fisherman.
 ```
 
 Nonempty fields appear in this order: name, entity type (or type), faction, category,
-subcategory, and tags. Existing JSON-encoded runtime tags become a comma-separated list.
+subcategory, and tags. Existing JSON-encoded lists become comma-separated readable prefixes.
 IDs, paths, importer markers, fingerprints, and Boolean tag copies stay in structured metadata
 only. A document without descriptive metadata retains its original text.
 
@@ -188,7 +243,7 @@ The importer chunks raw text first and prefixes each resulting chunk. Word files
 remain unchanged. Retrieval, including direct goal lookups, returns the prefixed text. Queries
 are embedded without a document prefix. Callers of document-ingestion methods must supply raw
 text; formatting occurs once at the storage boundary. Technical-only metadata changes can
-reuse a vector, but descriptive changes regenerate it. Tags inside Word prose are not parsed.
+reuse a vector, but descriptive changes regenerate it. Tags inside Word prose are not parsed; maintained tags belong in `tags.json`.
 
 The prefix format is versioned in the embedding configuration fingerprint. Before using this
 format with an existing old-format collection, stop the service and run:
@@ -207,3 +262,9 @@ Run `python -B -m test.verify_embedding_prefix` for prefix integration scenarios
 isolated Chroma collection and deterministic local embeddings. It verifies authored/runtime/
 fixture formatting, chunk prefixes, raw query handling, retrieval, idempotence, vector reuse,
 and the explicit reset requirement. It does not contact an LLM or change the maintained database.
+
+For a read-only source coverage check, run `python sync_data.py --check`. Source discovery is
+generic across all entity manifests below `data/sources`; each valid Word document produces one
+row in either `character_data.csv` or `lore_data.csv`. The unchanged embedding policy excludes
+`pl_list` and `ali_chat` because they are loaded directly into the NPC prompt. Every other valid
+CSV row is chunked and included in the desired Chroma synchronization set.

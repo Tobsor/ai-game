@@ -3,7 +3,7 @@ import json
 from enum import Enum
 from typing import Any, Mapping
 
-PREFIX_FORMAT_VERSION = "descriptive-metadata-v1"
+PREFIX_FORMAT_VERSION = "descriptive-metadata-v3"
 
 
 def format_embedding_text(text: str, metadata: Mapping[str, Any] | None = None) -> str:

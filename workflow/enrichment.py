@@ -11,6 +11,55 @@ logger = get_logger(__name__)
 StageResult = TypeVar("StageResult")
 
 
+def _parse_json_object(content: Any, *, label: str) -> dict[str, Any]:
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError(f"{label}: expected nonblank JSON object output.")
+
+    cleaned = content.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+    cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+
+    try:
+        payload = json.loads(cleaned)
+    except (TypeError, ValueError):
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start < 0 or end <= start:
+            snippet = cleaned[:200]
+            raise ValueError(f"{label}: expected JSON object, got: {snippet!r}.")
+        payload = json.loads(cleaned[start:end + 1])
+
+    if not isinstance(payload, dict):
+        raise ValueError(f"{label}: expected JSON object at top level.")
+    return payload
+
+
+def _parse_or_repair_json_object(character, stage_name: str, content: Any, *, phase: str) -> dict[str, Any]:
+    label = f"{stage_name} {phase}"
+    try:
+        return _parse_json_object(content, label=label)
+    except Exception as first_error:
+        repair_prompt = "\n".join([
+            "Rewrite the following text into one valid JSON object only.",
+            "Do not add comments, markdown fences, or explanatory text.",
+            "Preserve the original meaning and keys.",
+            "Text:",
+            str(content),
+        ])
+        repaired = character.agent.run_prompt(
+            prompt=repair_prompt,
+            stage_name=stage_name,
+            payload={"phase": "json_repair"},
+            system_prompt="Return exactly one valid JSON object.",
+        )
+        try:
+            return _parse_json_object(repaired.content, label=f"{label} repaired")
+        except Exception as second_error:
+            raise ValueError(
+                f"{label}: invalid model JSON output; repair failed: {second_error}"
+            ) from first_error
+
+
 class GapAnalysis:
     """Prompt instructions and validation, not a separate reasoning/model stage."""
 
@@ -87,9 +136,7 @@ class ContextEnrichment:
             payload={"stage_prompt": prompt, "phase": "draft"},
             system_prompt=instructions,
         )
-        payload = json.loads(response.content)
-        if not isinstance(payload, dict):
-            raise ValueError(f"{stage_name}: expected a JSON object")
+        payload = _parse_or_repair_json_object(self.character, stage_name, response.content, phase="draft")
         if retrieval_topics:
             topics = payload.pop("retrieval_topics", None)
             valid_topics = isinstance(topics, list) and all(isinstance(t, str) and t.strip() for t in topics)
@@ -155,9 +202,9 @@ class ContextEnrichment:
                     payload={"stage_prompt": revision_prompt, "phase": "revision"},
                     system_prompt=refinement_system_prompt or instructions,
                 )
-                revised_payload = json.loads(revised.content)
-                if not isinstance(revised_payload, dict):
-                    raise ValueError("revision must be a JSON object")
+                revised_payload = _parse_or_repair_json_object(
+                    self.character, stage_name, revised.content, phase="revision",
+                )
                 if retrieval_topics:
                     revised_payload.pop("retrieval_topics", None)
                 revised_payload.pop("context_request", None)

@@ -6,6 +6,7 @@ import math
 
 from data_ingestion import digest, validate_rows, warn_skipped
 from embedding_text import PREFIX_FORMAT_VERSION, format_embedding_text
+from tagging import build_tag_metadata
 
 OWNER = "word_sources_v1"
 CONFIG_KEY = "word_sources_embedding_config"
@@ -32,8 +33,7 @@ def to_chroma_entries(rows, fingerprint):
             metadata = {key: row[key] for key in ("name", "faction", "category", "entity_id", "entity_type", "source_path") if row[key]}
             if row.get("subcategory"):
                 metadata["subcategory"] = row["subcategory"]
-            if row.get("tags"):
-                metadata["tags"] = row["tags"]
+            metadata.update(build_tag_metadata(row.get("tags"), row.get("source_path") or instance_id))
             metadata.update(type=row["entity_type"] if row["entity_type"] in {"character", "faction"} else "lore",
                             source_record_id=row["record_id"], importer=OWNER)
             text = format_embedding_text(text, metadata)

@@ -13,10 +13,12 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 from models import Character, Faction, MetadataCategory
+from tagging import decode_tags, discover_tag_assignments, encode_tags, normalize_tags, validate_tag_roles
 
 APP_ROOT = Path(__file__).resolve().parent
 DATA_ROOT = APP_ROOT / "data"
-FIELDS = ("record_id", "entity_id", "entity_type", "name", "faction", "category", "subcategory", "value", "source_path")
+FIELDS = ("record_id", "entity_id", "entity_type", "name", "faction", "category", "subcategory", "tags", "value", "source_path")
+SPLIT_TAG_FIELDS = ("record_id", "entity_id", "entity_type", "name", "faction", "category", "subcategory", "filter_tags", "semantic_tags", "value", "source_path")
 CHARACTER_FIELDS = ("pl_list", "ali_chat", "knowledge", "past", "relations", "sentiment")
 CATEGORIES = {category.value for category in MetadataCategory} | {"pl_list", "ali_chat"}
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -97,10 +99,23 @@ def validate_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
             reason = f"unknown or unsupported category {row.get('category')!r}"
         elif not isinstance(row.get("value"), str) or not row["value"].strip():
             reason = "empty information value"
+        else:
+            try:
+                if row.get("tags") not in (None, ""):
+                    tags = decode_tags(row["tags"], location)
+                else:
+                    filter_tags = decode_tags(row.get("filter_tags"), f"{location} filter_tags")
+                    semantic_tags = decode_tags(row.get("semantic_tags"), f"{location} semantic_tags")
+                    tags = normalize_tags(filter_tags + semantic_tags, location)
+                validate_tag_roles(tags, location)
+            except ValueError as exc:
+                reason = str(exc)
         if reason:
             warn_skipped(location, reason)
             continue
-        valid.append({**row, "subcategory": row.get("subcategory") or ""})
+        normalized = {field: row.get(field, "") for field in FIELDS}
+        normalized.update(subcategory=row.get("subcategory") or "", tags=encode_tags(tags))
+        valid.append(normalized)
     return valid
 
 
@@ -115,6 +130,9 @@ def discover_sources(root: Path) -> list[dict[str, str]]:
                  and not path.name.startswith("~$")]
     if not documents:
         raise ValueError(f"{root}: no source documents; refusing to erase existing data")
+    tag_assignments = discover_tag_assignments(
+        root, {path for path in documents if path.suffix.lower() == ".docx"}
+    )
     for path in documents:
         if path.suffix.lower() != ".docx":
             warn_skipped(str(path), "save as .docx before importing")
@@ -144,11 +162,13 @@ def discover_sources(root: Path) -> list[dict[str, str]]:
             warn_skipped(str(path), str(exc))
             continue
         entity_id = entity.get("entity_id", "")
+        assigned_tags = tag_assignments.get(path.resolve(), [])
         rows.append(dict(record_id=digest(str(entity_id) + ":" + relative.as_posix()),
                          entity_id=entity_id, entity_type=entity.get("type", ""), name=entity.get("name", ""),
                          faction=entity.get("faction", "1" if entity.get("type") == "world" else ""),
                          category=relative.parts[0] if len(relative.parts) > 1 else "",
                          subcategory=relative.parts[1] if len(relative.parts) > 2 else "",
+                         tags=encode_tags(assigned_tags),
                          value=value, source_path=path.relative_to(root).as_posix()))
     return validate_rows(rows)
 
@@ -200,7 +220,13 @@ def export_csvs(rows: list[dict[str, str]], data_root: Path) -> dict[str, bool]:
 def read_rows(path: Path) -> list[dict[str, str]]:
     with path.open(encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file, delimiter=";")
-        if reader.fieldnames not in (list(FIELDS), [field for field in FIELDS if field != "subcategory"]):
+        supported_fields = [
+            list(FIELDS),
+            list(SPLIT_TAG_FIELDS),
+            [field for field in FIELDS if field != "tags"],
+            [field for field in FIELDS if field not in {"subcategory", "tags"}],
+        ]
+        if reader.fieldnames not in supported_fields:
             raise ValueError(f"{path}: expected long-form CSV; run sync_data.py")
         rows = list(reader)
     return validate_rows(rows)

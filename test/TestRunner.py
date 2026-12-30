@@ -14,6 +14,7 @@ from data_ingestion import DATA_ROOT, load_characters
 
 situation = "{{user}} enters the village of Rack and stumbles upon {{char}}. {{char}} initiates the contact to {{user}}"
 STAGE_ALL = "All stages"
+CATEGORY_ALL = "All categories"
 
 configure_logging()
 logger = get_logger(__name__)
@@ -81,7 +82,9 @@ def stage_prompt_path_for(character: Character, data_dir: Path) -> Path:
 
 def build_smoke_stage_prompts(character: Character) -> list[StageTestPrompt]:
     return [StageTestPrompt(
-        user_query="Hello there.", source_category=PromptCategory.GENERAL,
+        user_query="Hello there.", source_category=PromptCategory.GENERAL.value,
+        category="roleplaying",
+        type="neutral_social",
         target_stage=StageName.PERCEPTION, expectation_mode=StageExpectationMode.DETERMINISTIC,
         deterministic_checks=[{
             "metric_name": "greeting_needs_no_enrichment",
@@ -114,6 +117,16 @@ def read_stage_prompts(character: Character, suite_path: Path | None = None) -> 
         rows = list(test_file)
 
     for row in rows:
+        row["category"] = str(row.get("category", "")).strip().lower()
+        row["type"] = str(row.get("type", "")).strip().lower()
+        if not row.get("source_category"):
+            legacy_values = {member.value for member in PromptCategory}
+            if row["type"] in legacy_values:
+                row["source_category"] = row["type"]
+            elif row["category"] != "":
+                row["source_category"] = row["category"]
+            else:
+                row["source_category"] = PromptCategory.GENERAL.value
         row.pop("judge_metrics", None)
         for field_name in ("deterministic_checks", "stage_inputs"):
             raw_value = row.get(field_name)
@@ -131,6 +144,25 @@ def filter_prompts_by_stage(prompts: list[StageTestPrompt], selected_stage: str 
     if selected_stage == STAGE_ALL:
         return prompts
     return [prompt for prompt in prompts if prompt.target_stage == selected_stage]
+
+
+def prompt_category_label(prompt: StageTestPrompt) -> str:
+    category = prompt.category.strip().lower()
+    if category != "":
+        return category
+    return prompt.source_category.strip().lower() or "uncategorized"
+
+
+def get_category_options(prompts: list[StageTestPrompt]) -> list[str]:
+    categories = sorted({prompt_category_label(prompt) for prompt in prompts})
+    return [CATEGORY_ALL, *categories]
+
+
+def filter_prompts_by_category(prompts: list[StageTestPrompt], selected_category: str) -> list[StageTestPrompt]:
+    if selected_category == CATEGORY_ALL:
+        return prompts
+    normalized = selected_category.strip().lower()
+    return [prompt for prompt in prompts if prompt_category_label(prompt) == normalized]
 
 
 def stage_label(option: str | StageName) -> str:
@@ -182,16 +214,45 @@ def select_stage(prompts: list[StageTestPrompt], selected_stage_name: str | None
     )
 
 
-def test_agent(character: Character, selected_stage_name: str | None = None, suite_path: Path | None = None) -> None:
+def select_category(prompts: list[StageTestPrompt], selected_category_name: str | None) -> str:
+    category_options = get_category_options(prompts)
+    if selected_category_name is not None:
+        return select_by_label(
+            options=category_options,
+            selected_label=selected_category_name,
+            label_for_option=lambda category: category,
+            option_name="category",
+        )
+
+    return choose_option(
+        title="Choose category to test:",
+        options=category_options,
+        label_for_option=lambda category: category,
+    )
+
+
+def test_agent(
+    character: Character,
+    selected_stage_name: str | None = None,
+    selected_category_name: str | None = None,
+    suite_path: Path | None = None,
+) -> None:
     all_prompts = read_stage_prompts(character, suite_path)
     selected_stage = select_stage(all_prompts, selected_stage_name)
-    prompts_to_run = filter_prompts_by_stage(all_prompts, selected_stage)
+    stage_prompts = filter_prompts_by_stage(all_prompts, selected_stage)
+    selected_category = select_category(stage_prompts, selected_category_name)
+    prompts_to_run = filter_prompts_by_category(stage_prompts, selected_category)
     if len(prompts_to_run) == 0:
-        logger.warning("No prompts configured for %s.", stage_label(selected_stage))
+        logger.warning(
+            "No prompts configured for stage=%s and category=%s.",
+            stage_label(selected_stage),
+            selected_category,
+        )
     logger.info(
-        "Running %s prompt(s) for %s.",
+        "Running %s prompt(s) for stage=%s, category=%s.",
         len(prompts_to_run),
         stage_label(selected_stage),
+        selected_category,
     )
     AgentTest().evaluate_prompts(prompts=prompts_to_run, character=character)
 
@@ -201,8 +262,9 @@ if __name__ == "__main__":
     parser.add_argument("--suite", type=Path, help="Optional stage suite JSON or CSV")
     parser.add_argument("--character", help="Character name; otherwise select interactively")
     parser.add_argument("--stage", help="Cognitive stage name or 'All stages'")
+    parser.add_argument("--category", help="Prompt category name or 'All categories'")
     args = parser.parse_args()
     all_characters = read_characters(DATA_ROOT / "character_data.csv")
     selected_character = select_character(all_characters, args.character)
     npc = Character(selected_character, situation)
-    test_agent(npc, args.stage, args.suite)
+    test_agent(npc, args.stage, args.category, args.suite)

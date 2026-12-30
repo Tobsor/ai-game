@@ -376,6 +376,7 @@ def _annotation_to_json_type(annotation: Any) -> str:
 
 def _normalize_tool_definitions(tools: list[Any]) -> list[dict[str, Any]]:
     normalized_tools: list[dict[str, Any]] = []
+    missing_descriptions: list[str] = []
 
     for tool in tools:
         if not callable(tool):
@@ -393,11 +394,16 @@ def _normalize_tool_definitions(tools: list[Any]) -> list[dict[str, Any]]:
             if parameter.default is inspect._empty:
                 required.append(name)
 
+        description = inspect.getdoc(tool)
+        if not isinstance(description, str) or description.strip() == "":
+            missing_descriptions.append(tool.__name__)
+            continue
+
         normalized_tools.append({
             "type": "function",
             "function": {
                 "name": tool.__name__,
-                "description": inspect.getdoc(tool) or "",
+                "description": description,
                 "parameters": {
                     "type": "object",
                     "properties": properties,
@@ -405,6 +411,10 @@ def _normalize_tool_definitions(tools: list[Any]) -> list[dict[str, Any]]:
                 },
             },
         })
+
+    if len(missing_descriptions) > 0:
+        names = ", ".join(sorted(missing_descriptions))
+        raise ValueError(f"Tool descriptions are required but missing docstrings for: {names}")
 
     return normalized_tools
 

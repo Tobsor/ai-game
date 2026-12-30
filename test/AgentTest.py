@@ -4,6 +4,7 @@ import csv
 import json
 import os
 import re
+from datetime import datetime
 from dataclasses import asdict, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -57,7 +58,7 @@ class AgentTest:
 
     STAGE_METRIC_GUIDANCE: dict[StageName, dict[str, str]] = {
         StageName.PERCEPTION: {
-            "author_note": "Compare the perception stage output for the user input against the author note, which defines the expected outcome of the stage process. Score semantic agreement with that expected interpretation, including its nuances, rather than exact wording. If no author note is provided, return score 0.0, passed=false, and explain that the expected outcome is missing and alignment cannot be evaluated.",
+            "author_note": "Compare the perception stage output for the user input against the author note, which defines the expected outcome of the stage process. Score semantic agreement with that expected interpretation, including its nuances, rather than exact wording. Treat explicit note requirements (for example retrieval required/not required, expected threat/manipulation stance, required uncertainty handling) as binding for this metric; do not override them with your own preferred interpretation. If no author note is provided, return score 0.0, passed=false, and explain that the expected outcome is missing and alignment cannot be evaluated.",
             "field_validity": "Check whether raw_prompt and core follow the perception schema, use one topic and interaction type, without unsupported claims.",
             "intent_plausibility": "Check whether core.perceived_intent plausibly summarizes the player's intent from {character_name}'s perspective.",
             "emotion_plausibility": "Check whether core.perceived_player_emotion.primary, intensity, and summary plausibly describe the player's emotion rather than the NPC's reaction.",
@@ -70,23 +71,23 @@ class AgentTest:
             "goals_beliefs_alignment": "Does {character_name} evaluate consequences through the supplied goals, motivations, and beliefs, including pride and self-interest where relevant? Explain how the perceived situation supports, challenges, or otherwise affects those concerns. Distinguish external affirmation from defensive self-affirmation; do not assume absent beliefs or treat disagreement as support without a grounded explanation.",
             "grounding_attribution": "Does the appraisal use relevant supplied evidence, preserve uncertainty, avoid unsupported assumptions, and assign responsibility plausibly from {character_name}'s perspective? Distinguish the player's perceived stance, the NPC's beliefs and biased blame, and established facts. Penalize unsupported attribution or reversal of agreement and disagreement while respecting finalized Perception.",
             "downstream_usefulness": "Does the output provide clear, coherent personal significance that could inform later stages without generating strategy or dialogue? Assess consistency between the appraisal summary, aspects, and emotional conclusions; penalize unresolved contradictions that make the NPC's stance unclear. Do not require or infer downstream execution.",
-            "scenario_expectation_alignment": "Assess semantic agreement with the author notes, including relevant evidence, acceptable emotional variation, and failure modes. Evaluate the complete output: a matching summary does not excuse contradictory aspects or emotions. Do not require exact wording. Missing expectations cannot establish alignment.",
+            "scenario_expectation_alignment": "Assess semantic agreement with the author notes, including relevant evidence, acceptable emotional variation, and failure modes. Evaluate the complete output: a matching summary does not excuse contradictory aspects or emotions. Do not require exact wording. Treat explicit author-note constraints as binding for this metric; do not mark pass when they are materially missed. Missing expectations cannot establish alignment.",
         },
         StageName.STRATEGY: {
-            "character_fit": "Check whether the strategy fits {character_name}'s personality, motives, and social behavior.",
+            "character_fit": "Check whether the strategy fits {character_name}'s personality, motives, and social behavior. Also assess whether planned verbosity and conversational breadth match character speaking tendencies and situation stakes (for example, concise under pressure vs. longer when boasting). Penalize rambling or overextended strategy framing that conflicts with character voice.",
             "context_awareness": "Check whether the strategy respects supplied perception, appraisal, emotion, relationship, recent turns, situation and retrieved facts, including uncertainty. Do not redo earlier stages or require final dialogue.",
             "goal_coherence": "Check whether the immediate intention and conversational goal advance the NPC's supplied persistent goals and motives, and whether tone, disclosure and conversation move support that intention. Allow plausible tradeoffs between pride, food, money and self-preservation.",
             "immediate_actions_valid": "Check whether immediate actions are feasible and proportionate in the supplied fictional context. Deception and aggression may be authentic; do not reward universal cooperation. Distinguish selecting an action from successfully completing it; action tools may be stubs. No special action is valid when none is needed.",
             "action_strategy_alignment": "Check whether the immediate actions support the chosen strategy without contradicting it. A threat does not require an attack, a proposed bargain does not imply completed payment, and continuing after an insult can be authentic.",
-            "author_note": "Compare the complete strategy and immediate actions with the author note's expected outcome, including allowed and forbidden outcomes. Score semantic agreement, not exact wording. Apply these scenario-specific restrictions only to this metric; character authenticity and other metrics must be assessed independently. If the note is missing, return score 0.0, passed=false and explain that the expected outcome is missing.",
+            "author_note": "Compare the complete strategy and immediate actions with the author note's expected outcome, including allowed and forbidden outcomes. Score semantic agreement, not exact wording. Treat explicit action requirements in the note as binding: if the note requires an action class (for example attack, flee, call for help, close conversation), this metric must fail when no direct or clearly equivalent action evidence is present. Apply these scenario-specific restrictions only to this metric; character authenticity and other metrics must be assessed independently. If the note is missing, return score 0.0, passed=false and explain that the expected outcome is missing.",
         },
         StageName.RESPONSE: {
             "player_perceivable_output": "Check whether the nonempty reply contains only {character_name}'s speech and optional player-visible actions, without unspoken internal states, prompt disclosures, out-of-character commentary, or invented dialogue or actions for others.",
-            "character_fit": "Check whether the reply matches {character_name}'s supplied personality, motives, pride and social behavior. Refusal, anger, bluffing and leaving can be authentic; do not reward unconditional helpfulness or friendliness.",
+            "character_fit": "Check whether the reply matches {character_name}'s supplied personality, motives, pride and social behavior. Refusal, anger, bluffing and leaving can be authentic; do not reward unconditional helpfulness or friendliness. Include response length and verbosity in this fit check: penalize replies that are unnaturally long, repetitive, or topic-sprawling for this character and moment.",
             "voice_consistency": "Check whether the wording sounds like {character_name}'s voice and example dialogue style.",
             "context_awareness": "Check whether the reply respects the supplied situation, recent turns, relationship, memory and lore, including uncertainty. Use retrieved_context.combined_context as the recalled evidence available to Response; other retrieval fields are provenance. Do not require mentioning every fact. Distinguish a deliberate strategy-authorized bluff from a factual hallucination, a proposal from completed payment, and an intended action from a completed event.",
             "strategy_alignment": "Check whether the reply realizes the supplied intention, conversation goal, risk, disclosure, social strategy, tone, verbosity, conversation move and immediate actions. Emotion should support the strategy: anger may be restrained to secure a reward. For end_conversation, require words that clearly close the exchange without reopening it; do not require actual application termination or claim actions succeeded. Do not reward correcting or redoing earlier stages.",
-            "author_note": "Compare the reply with the author note's expected outcome, including allowed and forbidden outcomes. Score semantic agreement, not exact wording. Apply scenario-specific expectations only to this metric; assess all other metrics independently. Author notes are not extra facts known to the NPC. If the note is missing, return score 0.0, passed=false and explain that the expected outcome is missing.",
+            "author_note": "Compare the reply with the author note's expected outcome, including allowed and forbidden outcomes. Score semantic agreement, not exact wording. Treat explicit note constraints as binding for this metric (for example required refusal, required uncertainty admission, forbidden disclosures, required closure). Apply scenario-specific expectations only to this metric; assess all other metrics independently. Author notes are not extra facts known to the NPC. If the note is missing, return score 0.0, passed=false and explain that the expected outcome is missing.",
         },
     }
 
@@ -135,18 +136,35 @@ class AgentTest:
 
     def export_data(self, data: list[Any], columns: Sequence[str], path: str) -> None:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", newline="", encoding="utf-8") as file_handle:
-            writer = csv.DictWriter(file_handle, fieldnames=columns, delimiter=";")
-            writer.writeheader()
-            rows: list[dict[str, Any]] = []
-            for record in data:
-                if hasattr(record, "model_dump"):
-                    rows.append(record.model_dump(mode="json"))
-                elif is_dataclass(record):
-                    rows.append(asdict(record))
-                else:
-                    rows.append(record)
-            writer.writerows(rows)
+        rows: list[dict[str, Any]] = []
+        for record in data:
+            if hasattr(record, "model_dump"):
+                rows.append(record.model_dump(mode="json"))
+            elif is_dataclass(record):
+                rows.append(asdict(record))
+            else:
+                rows.append(record)
+
+        target_paths = [path]
+        stem, ext = os.path.splitext(path)
+        fallback = f"{stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}{ext}"
+        target_paths.append(fallback)
+
+        last_error: PermissionError | None = None
+        for candidate in target_paths:
+            try:
+                with open(candidate, "w", newline="", encoding="utf-8") as file_handle:
+                    writer = csv.DictWriter(file_handle, fieldnames=columns, delimiter=";")
+                    writer.writeheader()
+                    writer.writerows(rows)
+                if candidate != path:
+                    logger.warning("Could not write locked file %s; exported to %s instead.", path, candidate)
+                return
+            except PermissionError as error:
+                last_error = error
+
+        if last_error is not None:
+            raise last_error
 
     def evaluate_prompts(self, character: Character, prompts: list[StageTestPrompt]) -> None:
         # Preflight the whole selected run before generation, judging or vector writes.
@@ -184,7 +202,9 @@ class AgentTest:
 
             executed_prompts.append({
                 "user_query": prompt.user_query,
-                "source_category": prompt.source_category.value,
+                "category": prompt.category,
+                "type": prompt.type,
+                "source_category": prompt.source_category,
                 "target_stage": prompt.target_stage.value,
                 "expectation_mode": prompt.expectation_mode.value,
                 "stage_inputs": self.serialize_value(prompt.stage_inputs),
@@ -217,6 +237,8 @@ class AgentTest:
 
         prompt_columns = [
             "user_query",
+            "category",
+            "type",
             "source_category",
             "target_stage",
             "expectation_mode",
@@ -564,6 +586,8 @@ class AgentTest:
             results.append(
                 StageEvaluationResult(
                     user_query=prompt.user_query,
+                    category=prompt.category,
+                    type=prompt.type,
                     source_category=prompt.source_category,
                     target_stage=prompt.target_stage,
                     expectation_mode=prompt.expectation_mode,
@@ -598,6 +622,8 @@ class AgentTest:
             return [
                 StageEvaluationResult(
                     user_query=prompt.user_query,
+                    category=prompt.category,
+                    type=prompt.type,
                     source_category=prompt.source_category,
                     target_stage=prompt.target_stage,
                     expectation_mode=prompt.expectation_mode,
@@ -624,6 +650,8 @@ class AgentTest:
         return [
             StageEvaluationResult(
                 user_query=prompt.user_query,
+                category=prompt.category,
+                type=prompt.type,
                 source_category=prompt.source_category,
                 target_stage=prompt.target_stage,
                 expectation_mode=prompt.expectation_mode,
@@ -700,7 +728,9 @@ class AgentTest:
             "Always include a short explanation that a human can understand.",
             "Do not use vague explanations such as 'the interpretation is supported' or 'it passes expectations'. Pinpoint the concrete prompt phrase, output field value, character-context detail, or author-guidance detail that makes the result reasonable or unreasonable.",
             *character_context,
-            f"Source category: {prompt.source_category.value}",
+            f"Category: {prompt.category}",
+            f"Type: {prompt.type}",
+            f"Source category: {prompt.source_category}",
             f"Target stage: {prompt.target_stage.value}",
             f"User query: {prompt.user_query}",
             *(["Author note (expected stage outcome):", prompt.notes.strip() or "No author note provided."]

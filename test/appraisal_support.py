@@ -16,6 +16,7 @@ from workflow.perception_contract import validate_perception
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TRACE_COLUMNS = ["scenario_id", "initial_context_fixture", "status", "error_type", "error_message"]
+TOM_CONTEXT_MODES = REPO_ROOT / "data" / "test_data" / "initial_contexts" / "tom" / "modes.csv"
 
 
 class AppraisalFixtureError(ValueError):
@@ -104,24 +105,43 @@ def resolve_appraisal_inputs(prompt):
 def load_initial_context_fixture(fixture_path):
     if not isinstance(fixture_path, str) or not fixture_path.strip():
         raise AppraisalFixtureError("Provide initial_context_payload or a nonblank initial_context_fixture.")
-    path = Path(fixture_path)
-    if not path.is_absolute():
-        path = REPO_ROOT / path
+    fixture_id = fixture_path.strip()
+
+    # Preferred fixture IDs are simple mode names (e.g. baseline/trusted/hostile).
+    # Keep path-based fixtures readable for backwards compatibility.
+    path = Path(fixture_id)
+    use_modes = not path.suffix and not any(token in fixture_id for token in ("/", "\\"))
     try:
-        with path.open(encoding="utf-8", newline="") as handle:
-            reader = csv.DictReader(handle, delimiter=";")
-            expected = {field.name for field in fields(InitialContext)}
-            if set(reader.fieldnames or []) != expected:
-                raise AppraisalFixtureError("Initial-context CSV must contain exactly the InitialContext columns.")
-            rows = list(reader)
-        if len(rows) != 1:
-            raise AppraisalFixtureError("Initial-context CSV must contain exactly one complete context row.")
-        context = rows[0]
+        if use_modes:
+            with TOM_CONTEXT_MODES.open(encoding="utf-8", newline="") as handle:
+                reader = csv.DictReader(handle, delimiter=";")
+                expected = {"mode", *(field.name for field in fields(InitialContext))}
+                if set(reader.fieldnames or []) != expected:
+                    raise AppraisalFixtureError("Tom context modes CSV must contain mode plus InitialContext columns.")
+                rows = [row for row in reader if str(row.get("mode", "")).strip().lower() == fixture_id.lower()]
+            if len(rows) != 1:
+                raise AppraisalFixtureError(
+                    f"Initial-context mode '{fixture_id}' not found exactly once in {TOM_CONTEXT_MODES}."
+                )
+            context = {name: value for name, value in rows[0].items() if name != "mode"}
+        else:
+            if not path.is_absolute():
+                path = REPO_ROOT / path
+            with path.open(encoding="utf-8", newline="") as handle:
+                reader = csv.DictReader(handle, delimiter=";")
+                expected = {field.name for field in fields(InitialContext)}
+                if set(reader.fieldnames or []) != expected:
+                    raise AppraisalFixtureError("Initial-context CSV must contain exactly the InitialContext columns.")
+                rows = list(reader)
+            if len(rows) != 1:
+                raise AppraisalFixtureError("Initial-context CSV must contain exactly one complete context row.")
+            context = rows[0]
         for name in ("active_goals", "belief_state", "recent_turns"):
             context[name] = json.loads(context[name])
         initial = construct_fixture(InitialContext, context, "initial_context")
     except (OSError, ValueError, TypeError) as error:
-        raise AppraisalFixtureError(f"Invalid initial-context fixture {path}: {error}") from error
+        label = TOM_CONTEXT_MODES if use_modes else path
+        raise AppraisalFixtureError(f"Invalid initial-context fixture {label}: {error}") from error
     if initial.character_name != "Tom":
         raise AppraisalFixtureError("Appraisal fixtures must describe Tom.")
 
@@ -198,7 +218,10 @@ def evaluate_appraisal_case(runner, character, prompt):
         trace.update(error_type=type(error).__name__, error_message=str(error))
 
     record = {
-        "user_query": prompt.user_query, "source_category": prompt.source_category.value,
+        "user_query": prompt.user_query,
+        "category": prompt.category,
+        "type": prompt.type,
+        "source_category": prompt.source_category,
         "target_stage": prompt.target_stage.value, "expectation_mode": prompt.expectation_mode.value,
         "stage_inputs": runner.serialize_value(prompt.stage_inputs), "notes": prompt.notes,
         "stage_output": runner.serialize_value(output),
@@ -208,7 +231,10 @@ def evaluate_appraisal_case(runner, character, prompt):
         exported = [{**result.model_dump(mode="json"), **trace} for result in results]
     else:
         exported = [{
-            key: record[key] for key in ("user_query", "source_category", "target_stage", "expectation_mode", "notes", "stage_output")
+            key: record[key] for key in (
+                "user_query", "category", "type", "source_category",
+                "target_stage", "expectation_mode", "notes", "stage_output",
+            )
         } | {
             "metric_name": "", "score": None, "passed": None,
             "explanation": trace["error_message"], "input_context": runner.serialize_value(context), **trace,

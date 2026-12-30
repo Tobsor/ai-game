@@ -91,7 +91,7 @@ class StrategyStage(EnrichedStage):
             stage_name="StrategyStage", initial_context=initial_context, context=retrieved_context,
             build_prompt=lambda: self.get_prompt(initial_context, perception, retrieved_context, appraisal, emotion),
             parse_result=self.parse_result,
-            tools=[self.keep_talking, self.end_conversation, self.open_trade, self.offer_quest,
+            tools=[self.end_conversation, self.open_trade, self.offer_quest,
                    self.alert_guards, self.attack_player, self.flee, self.call_for_help],
         )
 
@@ -137,18 +137,23 @@ class StrategyStage(EnrichedStage):
         )
 
     def keep_talking(self, reasoning: str) -> dict[str, str]:
+        """Keep the conversation going without triggering a special immediate action."""
         return {"action": "keep_talking", "reasoning": reasoning}
 
     def end_conversation(self, reasoning: str) -> dict[str, str]:
+        """Terminate the interaction now when continuing is unsafe, pointless, or boundary-violating."""
         return {"action": "end_conversation", "reasoning": reasoning}
 
     def open_trade(self, reasoning: str) -> dict[str, str]:
+        """Initiate a concrete exchange of goods, money, or services with the player."""
         return {"action": "open_trade", "reasoning": reasoning}
 
     def offer_quest(self, reasoning: str) -> dict[str, str]:
+        """Offer a task with a clear objective and expected follow-up from the player."""
         return {"action": "offer_quest", "reasoning": reasoning}
 
     def alert_guards(self, reasoning: str) -> dict[str, str]:
+        """Call guards when threat, crime, or public-order risk warrants outside intervention."""
         return {"action": "alert_guards", "reasoning": reasoning}
 
     def attack_player(self, reasoning: str) -> dict[str, str]:
